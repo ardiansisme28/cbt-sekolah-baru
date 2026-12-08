@@ -18,7 +18,11 @@ const AuthUI = {
         const nameEl = document.getElementById("school-name");
         const logoEl = document.getElementById("school-logo");
         if (nameEl) nameEl.textContent = this.config.Nama_Sekolah || "CBT ONLINE";
-        if (logoEl && this.config.Logo_URL) logoEl.src = this.config.Logo_URL;
+        if (logoEl && this.config.Logo_URL) {
+          logoEl.src = this.config.Logo_URL;
+          logoEl.classList.remove("hidden");
+          logoEl.style.display = "block";
+        }
       }
     } catch (err) {
       alert("Gagal memuat konfigurasi sekolah: " + err.message);
@@ -67,14 +71,6 @@ const AuthUI = {
     });
 
     this.switchRole(targetRole || this.role || "SISWA");
-
-    setTimeout(() => {
-      const u = document.getElementById("login-user");
-      if (u && !u.disabled && !u.readOnly) {
-        if (typeof window.focus === "function") window.focus();
-        u.focus();
-      }
-    }, 100);
   },
 
   bindEvents() {
@@ -213,13 +209,43 @@ const ExamEngine = {
   endMs: 0,
   tTimer: null,
   tSave: null,
-  tCd: null,
   done: false,
   submitting: false,
   antiCheatBound: false,
+  resizeBound: false,
   _onVisibilityChange: null,
   _onWindowBlur: null,
   _onFullscreenChange: null,
+  _onResize: null,
+
+  parseTimeMs(val) {
+    if (val === null || val === undefined || val === "") return NaN;
+    if (typeof val === "number") {
+      return Number.isFinite(val) ? val : NaN;
+    }
+    if (val instanceof Date) {
+      const t = val.getTime();
+      return Number.isFinite(t) ? t : NaN;
+    }
+    const str = String(val).trim();
+    if (/^\d+$/.test(str)) {
+      const num = Number(str);
+      return Number.isFinite(num) ? num : NaN;
+    }
+    const normalized = str.includes("T") ? str : str.replace(" ", "T");
+    const parsed = Date.parse(normalized);
+    if (Number.isFinite(parsed)) return parsed;
+    const fallback = new Date(str).getTime();
+    return Number.isFinite(fallback) ? fallback : NaN;
+  },
+
+  formatRemainingSeconds(remSec) {
+    const safeSec = Math.max(0, Math.floor(Number.isFinite(remSec) ? remSec : 0));
+    const h = String(Math.floor(safeSec / 3600)).padStart(2, "0");
+    const m = String(Math.floor((safeSec % 3600) / 60)).padStart(2, "0");
+    const s = String(safeSec % 60).padStart(2, "0");
+    return `${h}:${m}:${s}`;
+  },
 
   clearTimers() {
     if (this.tTimer) {
@@ -229,10 +255,6 @@ const ExamEngine = {
     if (this.tSave) {
       clearInterval(this.tSave);
       this.tSave = null;
-    }
-    if (this.tCd) {
-      clearInterval(this.tCd);
-      this.tCd = null;
     }
   },
 
@@ -260,6 +282,8 @@ const ExamEngine = {
     this.idx = 0;
     this.answers = {};
     this.delta = {};
+    this.offsetMs = 0;
+    this.endMs = 0;
     this.done = true;
     this.submitting = false;
   },
@@ -277,18 +301,35 @@ const ExamEngine = {
 
   start(p) {
     this.cleanupSession();
-    this.payload = p;
-    this.answers = (p.session && p.session.saved_answers) ? Object.assign({}, p.session.saved_answers) : {};
+    this.payload = p || {};
+    const sess = this.payload.session || {};
+    const jadwal = this.payload.jadwal || {};
+
+    this.answers = (sess.saved_answers && typeof sess.saved_answers === "object")
+      ? Object.assign({}, sess.saved_answers)
+      : {};
     this.delta = {};
     this.done = false;
     this.submitting = false;
 
-    const pg = this.shuffle((p.soal || []).filter(q => String(q.Tipe || "").toUpperCase() === "PG"));
-    const esai = this.shuffle((p.soal || []).filter(q => String(q.Tipe || "").toUpperCase() !== "PG"));
+    const pg = this.shuffle((this.payload.soal || []).filter(q => String(q.Tipe || "").toUpperCase() === "PG"));
+    const esai = this.shuffle((this.payload.soal || []).filter(q => String(q.Tipe || "").toUpperCase() !== "PG"));
     this.questions = pg.concat(esai);
 
-    this.offsetMs = new Date(p.session.server_now).getTime() - Date.now();
-    this.endMs = new Date(p.session.expected_end_at).getTime();
+    const nowClientMs = Date.now();
+    const serverNowMs = this.parseTimeMs(sess.server_now);
+    this.offsetMs = Number.isFinite(serverNowMs) ? (serverNowMs - nowClientMs) : 0;
+
+    const baseNowMs = nowClientMs + this.offsetMs;
+    const durMenitRaw = Number(sess.durasi_menit ?? jadwal.Durasi_Menit ?? this.payload.durasi_menit ?? 90);
+    const durMenit = (Number.isFinite(durMenitRaw) && durMenitRaw > 0) ? durMenitRaw : 90;
+
+    const parsedEndMs = this.parseTimeMs(sess.expected_end_at);
+    if (Number.isFinite(parsedEndMs) && parsedEndMs > baseNowMs - 86400000) {
+      this.endMs = parsedEndMs;
+    } else {
+      this.endMs = baseNowMs + durMenit * 60 * 1000;
+    }
 
     const vLogin = document.getElementById("view-login");
     const vExam = document.getElementById("view-exam");
@@ -302,8 +343,23 @@ const ExamEngine = {
 
     const mapelEl = document.getElementById("exam-mapel");
     const siswaEl = document.getElementById("exam-siswa");
-    if (mapelEl) mapelEl.textContent = p.mapel.Nama_Mapel;
-    if (siswaEl) siswaEl.textContent = `(${p.siswa.Nama} - ${p.siswa.Kelas} ${p.siswa.Jurusan})`;
+    const timerEl = document.getElementById("exam-timer");
+    if (mapelEl) mapelEl.textContent = (this.payload.mapel && this.payload.mapel.Nama_Mapel) || "";
+    if (siswaEl && this.payload.siswa) {
+      siswaEl.textContent = `(${this.payload.siswa.Nama || ""} - ${this.payload.siswa.Kelas || ""} ${this.payload.siswa.Jurusan || ""})`;
+    }
+    if (timerEl) {
+      const initRem = Math.max(0, Math.floor((this.endMs - (Date.now() + this.offsetMs)) / 1000));
+      timerEl.textContent = this.formatRemainingSeconds(initRem);
+    }
+
+    if (!this.resizeBound) {
+      this._onResize = () => {
+        if (!this.done) this.placeGridAfterNav();
+      };
+      window.addEventListener("resize", this._onResize);
+      this.resizeBound = true;
+    }
 
     this.placeGridAfterNav();
     this.enterFullscreen();
@@ -330,7 +386,7 @@ const ExamEngine = {
     const nomorPanel = grid.closest(".card, .nomor-soal-card, .q-grid-card, aside, .sidebar");
     const targetBlock = (nomorPanel && nomorPanel !== soalCard) ? nomorPanel : grid;
 
-    if (window.innerWidth <= 768) {
+    if (window.innerWidth <= 1024) {
       if (navRow && navRow.parentElement) {
         navRow.insertAdjacentElement("afterend", targetBlock);
       } else if (soalCard && soalCard.parentElement) {
@@ -376,7 +432,8 @@ const ExamEngine = {
       if (this.done || this.submitting) return;
 
       if (res && res.server_now) {
-        this.offsetMs = new Date(res.server_now).getTime() - Date.now();
+        const srvMs = this.parseTimeMs(res.server_now);
+        if (Number.isFinite(srvMs)) this.offsetMs = srvMs - Date.now();
       }
 
       if (res && (res.is_locked || res.status === "locked")) {
@@ -432,13 +489,11 @@ const ExamEngine = {
     this.tTimer = setInterval(() => {
       if (this.done || this.submitting) return;
       const syncedNow = Date.now() + this.offsetMs;
-      const rem = Math.max(0, Math.floor((this.endMs - syncedNow) / 1000));
-      const h = String(Math.floor(rem / 3600)).padStart(2, "0");
-      const m = String(Math.floor((rem % 3600) / 60)).padStart(2, "0");
-      const s = String(rem % 60).padStart(2, "0");
+      const diffSec = Math.floor((this.endMs - syncedNow) / 1000);
+      const rem = Math.max(0, Number.isFinite(diffSec) ? diffSec : 0);
       const timerEl = document.getElementById("exam-timer");
-      if (timerEl) timerEl.textContent = `${h}:${m}:${s}`;
-      if (rem <= 0 && !this.done && !this.submitting) {
+      if (timerEl) timerEl.textContent = this.formatRemainingSeconds(rem);
+      if (Number.isFinite(diffSec) && diffSec <= 0 && !this.done && !this.submitting) {
         this.submitNow(true);
       }
     }, 1000);
@@ -466,7 +521,8 @@ const ExamEngine = {
       if (this.done || this.submitting) return;
 
       if (res && res.server_now) {
-        this.offsetMs = new Date(res.server_now).getTime() - Date.now();
+        const srvMs = this.parseTimeMs(res.server_now);
+        if (Number.isFinite(srvMs)) this.offsetMs = srvMs - Date.now();
       }
       if (res && res.is_locked) {
         this.done = true;
@@ -606,32 +662,21 @@ const ExamEngine = {
     if (document.fullscreenElement && document.exitFullscreen) {
       document.exitFullscreen().catch(() => {});
     }
-    const vExam = document.getElementById("view-exam");
-    const vRes = document.getElementById("view-result");
-    if (vExam) vExam.classList.add("hidden");
-    if (vRes) {
-      vRes.classList.remove("hidden");
-      vRes.style.display = "";
-    }
 
     const s = (res && res.summary) ? res.summary : {};
-    const setTxt = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
-    setTxt("res-nama", "Nama: " + (s.Nama_Siswa || ""));
-    setTxt("res-mapel", "Mapel: " + (s.Nama_Mapel || ""));
-    setTxt("res-benar", String(s.Benar_PG ?? 0));
-    setTxt("res-salah", String(s.Salah_PG ?? 0));
-    setTxt("res-esai", s.Status_Esai || "-");
+    const infoLines = [];
+    if (s.Nama_Siswa) infoLines.push(`Nama: ${s.Nama_Siswa}`);
+    if (s.Nama_Mapel) infoLines.push(`Mapel: ${s.Nama_Mapel}`);
+    if (s.Benar_PG !== undefined) infoLines.push(`Benar PG: ${s.Benar_PG}`);
+    if (s.Salah_PG !== undefined) infoLines.push(`Salah PG: ${s.Salah_PG}`);
+    if (s.Status_Esai) infoLines.push(`Esai: ${s.Status_Esai}`);
 
-    let cd = 5;
-    setTxt("res-cd", String(cd));
-    this.tCd = setInterval(() => {
-      cd--;
-      setTxt("res-cd", String(cd));
-      if (cd <= 0) {
-        this.clearTimers();
-        AuthUI.resetLoginForm("SISWA");
-      }
-    }, 1000);
+    const summaryText = infoLines.length > 0
+      ? `Jawaban berhasil disimpan.\n\n${infoLines.join("\n")}`
+      : "Jawaban berhasil disimpan.";
+
+    alert(summaryText);
+    AuthUI.resetLoginForm("SISWA");
   }
 };
 

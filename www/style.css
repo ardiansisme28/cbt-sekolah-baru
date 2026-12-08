@@ -139,10 +139,33 @@ th {
   font-weight: 600;
 }
 
-/* Login */
+/* Login & Tampilan Awal (Logo & Nama Sekolah Rata Tengah) */
 .login-card {
   max-width: 420px;
   margin: 36px auto;
+  text-align: center;
+}
+
+#school-logo {
+  display: block;
+  margin: 0 auto 10px auto;
+  max-height: 76px;
+  max-width: 100%;
+  object-fit: contain;
+}
+
+#school-name {
+  text-align: center;
+  margin: 0 auto 14px auto;
+  width: 100%;
+}
+
+.login-card .form-group,
+.login-card label,
+.login-card input,
+.login-card select,
+.login-card textarea {
+  text-align: left;
 }
 
 .role-tabs {
@@ -189,6 +212,7 @@ th {
   padding: 6px 12px;
   border-radius: 8px;
   font-weight: 700;
+  white-space: nowrap;
 }
 
 .exam-layout {
@@ -333,26 +357,57 @@ th {
   width: 100%;
 }
 
-/* Mobile Layout */
-@media (max-width: 768px) {
+/* HP dan Tablet: Lebar Penuh Kiri ke Kanan & Nomor Soal di Bawah */
+@media (max-width: 1024px) {
+  .container {
+    max-width: 100% !important;
+    width: 100% !important;
+    padding: 10px !important;
+  }
+
   #view-exam,
   #view-exam .exam-layout,
   #view-exam .grid-2,
   #view-exam .row {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 12px !important;
+    width: 100% !important;
   }
 
   .exam-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: 1fr !important;
+  }
+
+  #view-exam .card,
+  #view-exam .soal-card,
+  #view-exam .question-box,
+  #view-exam .q-box,
+  #view-exam .nomor-soal-card,
+  #view-exam .q-grid-card,
+  #view-exam aside,
+  #view-exam .sidebar {
+    width: 100% !important;
+    max-width: 100% !important;
+    flex: 0 0 auto !important;
   }
 
   #q-grid {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 8px;
+    display: grid !important;
+    grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+    width: 100% !important;
   }
+}
 
+@media (max-width: 480px) {
+  #q-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+    gap: 6px !important;
+  }
+}
+
+@media (max-width: 768px) {
   .card {
     overflow-x: auto;
   }
