@@ -314,8 +314,7 @@ const ExamEngine = {
 
   placeGridAfterNav() {
     const grid = document.getElementById("q-grid");
-    const viewExam = document.getElementById("view-exam");
-    if (!grid || !viewExam) return;
+    if (!grid) return;
 
     const btnNext = document.getElementById("btn-next");
     const btnFinish = document.getElementById("btn-finish");
@@ -324,14 +323,22 @@ const ExamEngine = {
       ? btnFinish
       : (btnNext || btnPrev);
 
-    if (anchorBtn && anchorBtn.parentElement) {
-      const navContainer = anchorBtn.closest(".exam-nav, .nav-buttons, .question-nav, .q-nav") || anchorBtn.parentElement;
-      if (navContainer.parentElement) {
-        navContainer.insertAdjacentElement("afterend", grid);
-        return;
+    if (!anchorBtn || !anchorBtn.parentElement) return;
+
+    const soalCard = anchorBtn.closest(".card, .soal-card, .question-box, .q-box") || anchorBtn.parentElement;
+    const navRow = anchorBtn.closest(".exam-nav, .nav-buttons, .question-nav, .q-nav") || anchorBtn.parentElement;
+    const nomorPanel = grid.closest(".card, .nomor-soal-card, .q-grid-card, aside, .sidebar");
+    const targetBlock = (nomorPanel && nomorPanel !== soalCard) ? nomorPanel : grid;
+
+    if (window.innerWidth <= 768) {
+      if (navRow && navRow.parentElement) {
+        navRow.insertAdjacentElement("afterend", targetBlock);
+      } else if (soalCard && soalCard.parentElement) {
+        soalCard.insertAdjacentElement("afterend", targetBlock);
       }
+    } else if (nomorPanel && nomorPanel !== soalCard && soalCard.parentElement) {
+      soalCard.insertAdjacentElement("afterend", nomorPanel);
     }
-    viewExam.appendChild(grid);
   },
 
   enterFullscreen() {
