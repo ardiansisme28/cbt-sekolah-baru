@@ -10,7 +10,7 @@ const AuthUI = {
 
   async init() {
     this.bindEvents();
-    this.switchRole("SISWA");
+    this.resetLoginForm("SISWA");
     try {
       const res = await ApiClient.call("getPublicConfig", {}, { loadingText: "Menghubungkan ke server..." });
       if (res && res.status === "ok") {
@@ -25,8 +25,57 @@ const AuthUI = {
     }
   },
 
+  resetLoginForm(targetRole) {
+    this.busy = false;
+    if (document.fullscreenElement && document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {});
+    }
+
+    ["violation-modal", "locked-modal", "loading-modal"].forEach(id => {
+      const m = document.getElementById(id);
+      if (m) {
+        m.classList.add("hidden");
+        m.style.display = "none";
+      }
+    });
+
+    const vExam = document.getElementById("view-exam");
+    const vRes = document.getElementById("view-result");
+    const vDash = document.getElementById("view-dashboard");
+    const vLogin = document.getElementById("view-login");
+    if (vExam) vExam.classList.add("hidden");
+    if (vRes) vRes.classList.add("hidden");
+    if (vDash) vDash.classList.add("hidden");
+    if (vLogin) {
+      vLogin.classList.remove("hidden");
+      vLogin.style.display = "";
+      vLogin.style.pointerEvents = "auto";
+    }
+
+    const userEl = document.getElementById("login-user");
+    const passEl = document.getElementById("login-pass");
+    const tokenEl = document.getElementById("login-token");
+
+    [userEl, passEl, tokenEl].forEach(inp => {
+      if (!inp) return;
+      inp.disabled = false;
+      inp.readOnly = false;
+      inp.style.pointerEvents = "auto";
+      inp.value = "";
+    });
+
+    this.switchRole(targetRole || this.role || "SISWA");
+
+    setTimeout(() => {
+      const u = document.getElementById("login-user");
+      if (u && !u.disabled && !u.readOnly) {
+        window.focus();
+        u.focus();
+      }
+    }, 80);
+  },
+
   bindEvents() {
-    // Pasang klik otomatis ke semua tombol tab peran (SISWA / GURU / ADMIN)
     document.querySelectorAll(".tab-btn").forEach((btn, idx) => {
       const rawRole = (btn.dataset.role || btn.textContent || "").trim().toUpperCase();
       let mappedRole = "SISWA";
@@ -46,7 +95,6 @@ const AuthUI = {
       };
     });
 
-    // Pasang submit form login jika ada
     const loginForm = document.getElementById("login-form") || document.querySelector("#view-login form");
     if (loginForm) {
       loginForm.onsubmit = (e) => this.handleLogin(e);
@@ -79,6 +127,8 @@ const AuthUI = {
     }
     if (tokenInput) {
       tokenInput.required = this.role === "SISWA";
+      tokenInput.disabled = false;
+      tokenInput.readOnly = false;
     }
     if (loginBtn) {
       loginBtn.disabled = false;
@@ -117,7 +167,10 @@ const AuthUI = {
         }
         if (res.is_locked || res.status === "locked") {
           const lockModal = document.getElementById("locked-modal");
-          if (lockModal) lockModal.classList.remove("hidden");
+          if (lockModal) {
+            lockModal.classList.remove("hidden");
+            lockModal.style.display = "";
+          }
           return;
         }
         if (res.status !== "ok") {
@@ -160,6 +213,17 @@ const ExamEngine = {
   tSave: null,
   done: false,
 
+  clearTimers() {
+    if (this.tTimer) {
+      clearInterval(this.tTimer);
+      this.tTimer = null;
+    }
+    if (this.tSave) {
+      clearInterval(this.tSave);
+      this.tSave = null;
+    }
+  },
+
   shuffle(arr) {
     const copy = arr.slice();
     for (let i = copy.length - 1; i > 0; i--) {
@@ -172,6 +236,7 @@ const ExamEngine = {
   },
 
   start(p) {
+    this.clearTimers();
     this.payload = p;
     this.answers = (p.session && p.session.saved_answers) ? p.session.saved_answers : {};
     this.delta = {};
@@ -230,12 +295,14 @@ const ExamEngine = {
 
       if (res && (res.is_locked || res.status === "locked")) {
         this.done = true;
-        clearInterval(this.tTimer);
-        clearInterval(this.tSave);
+        this.clearTimers();
         const vm = document.getElementById("violation-modal");
         const lm = document.getElementById("locked-modal");
         if (vm) vm.classList.add("hidden");
-        if (lm) lm.classList.remove("hidden");
+        if (lm) {
+          lm.classList.remove("hidden");
+          lm.style.display = "";
+        }
         return;
       }
 
@@ -246,14 +313,17 @@ const ExamEngine = {
       if (vMsg) vMsg.textContent = reason;
       if (vCur) vCur.textContent = res ? res.violation_count : 1;
       if (vMax) vMax.textContent = res ? res.max_violations : 3;
-      if (vm) vm.classList.remove("hidden");
+      if (vm) {
+        vm.classList.remove("hidden");
+        vm.style.display = "";
+      }
     };
 
     document.addEventListener("visibilitychange", () => {
-      if (document.hidden) reportViolation("Terdeteksi berpindah tab atau meminimalkan layar.");
+      if (document.hidden && !this.done) reportViolation("Terdeteksi berpindah tab atau meminimalkan layar.");
     });
     window.addEventListener("blur", () => {
-      reportViolation("Terdeteksi jendela ujian kehilangan fokus.");
+      if (!this.done) reportViolation("Terdeteksi jendela ujian kehilangan fokus.");
     });
     document.addEventListener("fullscreenchange", () => {
       if (!document.fullscreenElement && !this.done) {
@@ -263,6 +333,7 @@ const ExamEngine = {
   },
 
   startLoops() {
+    this.clearTimers();
     this.tTimer = setInterval(() => {
       const syncedNow = Date.now() + this.offsetMs;
       const rem = Math.max(0, Math.floor((this.endMs - syncedNow) / 1000));
@@ -296,10 +367,12 @@ const ExamEngine = {
       }
       if (res && res.is_locked) {
         this.done = true;
-        clearInterval(this.tTimer);
-        clearInterval(this.tSave);
+        this.clearTimers();
         const lm = document.getElementById("locked-modal");
-        if (lm) lm.classList.remove("hidden");
+        if (lm) {
+          lm.classList.remove("hidden");
+          lm.style.display = "";
+        }
       }
     }, intervalMs);
   },
@@ -399,8 +472,7 @@ const ExamEngine = {
   async submitNow(auto) {
     if (this.done) return;
     this.done = true;
-    clearInterval(this.tTimer);
-    clearInterval(this.tSave);
+    this.clearTimers();
 
     const finalAnswers = Object.assign({}, this.answers, this.delta);
     this.delta = {};
@@ -412,7 +484,9 @@ const ExamEngine = {
       answers: finalAnswers
     }, { loadingText: auto ? "Waktu habis! Mengirim..." : "Mengumpulkan..." });
 
-    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    if (document.fullscreenElement && document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {});
+    }
     const vExam = document.getElementById("view-exam");
     const vRes = document.getElementById("view-result");
     if (vExam) vExam.classList.add("hidden");
@@ -427,12 +501,13 @@ const ExamEngine = {
     setTxt("res-esai", s.Status_Esai || "-");
 
     let cd = 60;
+    setTxt("res-cd", String(cd));
     const cdTimer = setInterval(() => {
       cd--;
       setTxt("res-cd", String(cd));
       if (cd <= 0) {
         clearInterval(cdTimer);
-        location.reload();
+        AuthUI.resetLoginForm("SISWA");
       }
     }, 1000);
   }
@@ -469,6 +544,8 @@ const DashboardUI = {
     if (schoolEl) schoolEl.textContent = (cfg && cfg.Nama_Sekolah) || "CBT";
     if (roleEl) roleEl.textContent = `${this.user.Nama || this.user.Username} (${this.role})`;
 
+    this.bindLogoutButton();
+
     try {
       await this.reloadData();
     } catch (err) {
@@ -477,6 +554,25 @@ const DashboardUI = {
     }
 
     this.buildNav();
+  },
+
+  bindLogoutButton() {
+    const logoutBtn = document.getElementById("btn-logout") || document.querySelector("[data-action='logout']");
+    if (logoutBtn) {
+      logoutBtn.type = "button";
+      logoutBtn.onclick = (e) => {
+        e.preventDefault();
+        this.logout();
+      };
+    }
+  },
+
+  logout() {
+    ExamEngine.clearTimers();
+    this.role = "";
+    this.user = null;
+    this.editingId = null;
+    AuthUI.resetLoginForm("SISWA");
   },
 
   async reloadData() {
@@ -617,6 +713,129 @@ const DashboardUI = {
     win.document.close();
   },
 
+  printHasilSiswa(hasilId) {
+    const listHasil = this.data.hasil || [];
+    const h = listHasil.find(item => String(item.ID) === String(hasilId));
+    if (!h) {
+      alert("Data hasil siswa tidak ditemukan.");
+      return;
+    }
+
+    const cfg = this.data.config || {};
+    const namaSekolah = cfg.Nama_Sekolah || "CBT ONLINE";
+    const logoUrl = cfg.Logo_URL || "";
+
+    let detailItems = [];
+    if (h.Detail_JSON) {
+      try {
+        const parsed = typeof h.Detail_JSON === "string" ? JSON.parse(h.Detail_JSON) : h.Detail_JSON;
+        if (Array.isArray(parsed)) detailItems = parsed;
+      } catch (err) {
+        detailItems = [];
+      }
+    }
+
+    if (detailItems.length === 0) {
+      const soalMapel = (this.data.bankSoal || []).filter(
+        q => String(q.Kode_Mapel || "").trim() === String(h.Kode_Mapel || "").trim()
+      );
+      detailItems = soalMapel.map(q => ({
+        tipe: q.Tipe || "PG",
+        pertanyaan: q.Pertanyaan || "",
+        jawaban_siswa: "(Detail jawaban tidak tersimpan)",
+        kunci: q.Kunci_PG || "-",
+        benar: null
+      }));
+    }
+
+    const soalHtml = detailItems.map((it, idx) => {
+      const tipeUpper = String(it.tipe || it.Tipe || "PG").toUpperCase();
+      const pertanyaan = it.pertanyaan || it.Pertanyaan || "-";
+      const jawaban = (it.jawaban_siswa !== undefined && it.jawaban_siswa !== null && String(it.jawaban_siswa).trim() !== "")
+        ? String(it.jawaban_siswa)
+        : "<em style='color:#64748b'>Tidak dijawab</em>";
+
+      let statusBadge = "";
+      if (tipeUpper === "PG" && it.benar !== undefined && it.benar !== null) {
+        statusBadge = it.benar
+          ? `<span style="color:#15803d;font-weight:700">Benar</span> (Kunci: ${it.kunci || "-"})`
+          : `<span style="color:#b91c1c;font-weight:700">Salah</span> (Kunci: ${it.kunci || "-"})`;
+      } else {
+        statusBadge = `<span>Esai</span>`;
+      }
+
+      return `
+        <div class="soal-item">
+          <div class="soal-head">
+            <span><b>No. ${idx + 1}</b> [${tipeUpper}]</span>
+            <span>${statusBadge}</span>
+          </div>
+          <div class="soal-tanya">${pertanyaan}</div>
+          <div class="soal-jawab"><b>Jawaban Siswa:</b> ${jawaban}</div>
+        </div>
+      `;
+    }).join("");
+
+    const logoHtml = logoUrl
+      ? `<img src="${logoUrl}" alt="Logo Sekolah" style="width:60px;height:60px;object-fit:contain;border-radius:6px" />`
+      : "";
+
+    const win = window.open("", "_blank");
+    if (!win) {
+      alert("Pop-up diblokir browser. Izinkan pop-up untuk mencetak hasil siswa.");
+      return;
+    }
+
+    win.document.write(`
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <title>Hasil Ujian - ${h.Nama_Siswa || "Siswa"}</title>
+        <style>
+          body { font-family: system-ui, -apple-system, sans-serif; padding: 24px; color: #0f172a; line-height: 1.45; }
+          .kop { display: flex; align-items: center; gap: 14px; border-bottom: 2px solid #1e293b; padding-bottom: 12px; margin-bottom: 16px; }
+          .kop-title { font-size: 1.25rem; font-weight: 700; margin: 0; }
+          .kop-sub { font-size: 0.9rem; color: #475569; margin: 2px 0 0; }
+          .bio-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 20px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px 14px; margin-bottom: 16px; font-size: 0.95rem; }
+          .soal-item { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; page-break-inside: avoid; }
+          .soal-head { display: flex; justify-content: space-between; font-size: 0.85rem; margin-bottom: 6px; border-bottom: 1px dashed #e2e8f0; padding-bottom: 4px; }
+          .soal-tanya { margin-bottom: 6px; font-weight: 500; }
+          .soal-jawab { background: #f1f5f9; padding: 6px 8px; border-radius: 6px; font-size: 0.92rem; }
+          @media print {
+            body { padding: 10px; }
+          }
+        </style>
+      </head>
+      <body>
+        <div class="kop">
+          ${logoHtml}
+          <div>
+            <div class="kop-title">${namaSekolah}</div>
+            <div class="kop-sub">Lembar Hasil & Jawaban Ujian Siswa</div>
+          </div>
+        </div>
+
+        <div class="bio-grid">
+          <div><b>Nama Siswa:</b> ${h.Nama_Siswa || "-"}</div>
+          <div><b>Kelas / Jurusan:</b> ${h.Kelas || "-"} ${h.Jurusan || ""}</div>
+          <div><b>Mata Pelajaran:</b> ${h.Nama_Mapel || h.Kode_Mapel || "-"}</div>
+          <div><b>Waktu Submit:</b> ${h.Waktu_Submit || "-"}</div>
+          <div><b>Benar PG:</b> ${h.Benar_PG ?? 0} &nbsp;|&nbsp; <b>Salah PG:</b> ${h.Salah_PG ?? 0}</div>
+          <div><b>Esai:</b> ${h.Status_Esai || "-"} ${h.Nilai_Esai ? `(Nilai: ${h.Nilai_Esai})` : ""}</div>
+        </div>
+
+        <h3 style="margin:0 0 10px">Rincian Soal & Jawaban Siswa</h3>
+        ${soalHtml || "<p>Tidak ada rincian soal untuk hasil ini.</p>"}
+
+        <script>
+          window.onload = function() { window.print(); };
+        <\/script>
+      </body>
+      </html>
+    `);
+    win.document.close();
+  },
+
   openMenu(id) {
     this.menu = id;
     const main = document.getElementById("dash-main");
@@ -701,26 +920,50 @@ const DashboardUI = {
         return `<option value="${m.Kode_Mapel}" data-t="${m.Kelas} ${m.Jurusan}" ${sel}>${m.Kode_Mapel} - ${m.Nama_Mapel}</option>`;
       }).join("");
 
-      main.innerHTML = `<div class="card"><h3>${editing ? "Edit Soal" : "Bank Soal"}</h3>
-        <select id="s-mp" onchange="DashboardUI.renderSoalList()">${mp}</select> <span id="s-badge" class="badge"></span>
-        <div style="margin:10px 0"><input type="file" id="s-doc" accept=".doc,.docx,.rtf" /><button type="button" class="btn btn-success btn-sm" style="margin-top:4px" onclick="DashboardUI.importDoc()">Import DOC</button></div>
-        <select id="s-tipe"><option value="PG" ${editing && editing.Tipe === "PG" ? "selected" : ""}>PG</option><option value="ESAI" ${editing && editing.Tipe === "ESAI" ? "selected" : ""}>ESAI</option></select>
-        <textarea id="s-tanya" placeholder="Pertanyaan" style="margin-top:6px">${editing ? editing.Pertanyaan : ""}</textarea>
-        <input id="s-img-url" placeholder="URL Gambar (opsional)" value="${editing ? (editing.Gambar_URL || "") : ""}" style="margin-top:6px" />
-        <input type="file" id="s-img" accept="image/*" style="margin-top:6px" />
-        <input id="o-a" placeholder="Opsi A" value="${editing ? (editing.Opsi_A || "") : ""}" style="margin-top:6px" />
-        <input id="o-b" placeholder="Opsi B" value="${editing ? (editing.Opsi_B || "") : ""}" style="margin-top:6px" />
-        <input id="o-c" placeholder="Opsi C" value="${editing ? (editing.Opsi_C || "") : ""}" style="margin-top:6px" />
-        <input id="o-d" placeholder="Opsi D" value="${editing ? (editing.Opsi_D || "") : ""}" style="margin-top:6px" />
-        <input id="o-e" placeholder="Opsi E" value="${editing ? (editing.Opsi_E || "") : ""}" style="margin-top:6px" />
-        <select id="o-kunci" style="margin-top:6px">
-          ${["A", "B", "C", "D", "E"].map(k => `<option value="${k}" ${editing && editing.Kunci_PG === k ? "selected" : ""}>Kunci ${k}</option>`).join("")}
-        </select>
-        <div style="margin-top:8px">
-          <button type="button" class="btn btn-primary" onclick="DashboardUI.addSoal()">${editing ? "Simpan Perubahan Soal" : "Simpan Soal"}</button>
-          ${editing ? `<button type="button" class="btn btn-secondary" onclick="DashboardUI.cancelEdit()">Batal Edit</button>` : ""}
+      main.innerHTML = `<div class="card soal-compact">
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
+          <h3 style="margin:0">${editing ? "Edit Soal" : "Bank Soal"}</h3>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+            <select id="s-mp" onchange="DashboardUI.renderSoalList()" style="width:auto;min-width:190px">${mp}</select>
+            <span id="s-badge" class="badge"></span>
+          </div>
         </div>
-        <div id="s-list"></div></div>`;
+
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:6px;margin-bottom:6px">
+          <select id="s-tipe">
+            <option value="PG" ${editing && editing.Tipe === "PG" ? "selected" : ""}>PG</option>
+            <option value="ESAI" ${editing && editing.Tipe === "ESAI" ? "selected" : ""}>ESAI</option>
+          </select>
+          <select id="o-kunci">
+            ${["A", "B", "C", "D", "E"].map(k => `<option value="${k}" ${editing && editing.Kunci_PG === k ? "selected" : ""}>Kunci: ${k}</option>`).join("")}
+          </select>
+          <input id="s-img-url" placeholder="URL Gambar (opsional)" value="${editing ? (editing.Gambar_URL || "") : ""}" />
+          <input type="file" id="s-img" accept="image/*" title="Upload Gambar Soal" />
+        </div>
+
+        <textarea id="s-tanya" rows="2" placeholder="Tulis pertanyaan soal..." style="width:100%;margin-bottom:6px">${editing ? editing.Pertanyaan : ""}</textarea>
+
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:6px;margin-bottom:8px">
+          <input id="o-a" placeholder="Opsi A" value="${editing ? (editing.Opsi_A || "") : ""}" />
+          <input id="o-b" placeholder="Opsi B" value="${editing ? (editing.Opsi_B || "") : ""}" />
+          <input id="o-c" placeholder="Opsi C" value="${editing ? (editing.Opsi_C || "") : ""}" />
+          <input id="o-d" placeholder="Opsi D" value="${editing ? (editing.Opsi_D || "") : ""}" />
+          <input id="o-e" placeholder="Opsi E" value="${editing ? (editing.Opsi_E || "") : ""}" />
+        </div>
+
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding-top:6px;border-top:1px solid #e2e8f0">
+          <div style="display:flex;flex-wrap:wrap;gap:6px">
+            <button type="button" class="btn btn-primary btn-sm" onclick="DashboardUI.addSoal()">${editing ? "Simpan Perubahan" : "Simpan Soal"}</button>
+            ${editing ? `<button type="button" class="btn btn-secondary btn-sm" onclick="DashboardUI.cancelEdit()">Batal Edit</button>` : ""}
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+            <input type="file" id="s-doc" accept=".doc,.docx,.rtf" style="max-width:200px" />
+            <button type="button" class="btn btn-success btn-sm" onclick="DashboardUI.importDoc()">Import DOC</button>
+          </div>
+        </div>
+
+        <div id="s-list" style="margin-top:10px"></div>
+      </div>`;
       this.renderSoalList();
     } else if (id === "kartu-peserta") {
       const cards = (this.data.siswa || []).map(s => {
@@ -808,13 +1051,102 @@ const DashboardUI = {
         </div>
       `;
     } else if (id === "hasil") {
-      const rows = (this.data.hasil || []).map(h => `<tr><td>${h.Waktu_Submit}</td><td>${h.Nama_Siswa}</td><td>${h.Kelas} ${h.Jurusan}</td><td>${h.Nama_Mapel}</td><td>${h.Benar_PG}</td><td>${h.Salah_PG}</td><td>${h.Status_Esai}</td></tr>`).join("");
-      main.innerHTML = `<div class="card"><button type="button" class="btn btn-secondary no-print" onclick="DashboardUI.reloadData().then(()=>DashboardUI.openMenu('hasil'))">Refresh</button> <button type="button" class="btn btn-primary no-print" onclick="window.print()">Cetak PDF</button><table><thead><tr><th>Waktu</th><th>Siswa</th><th>Kelas</th><th>Mapel</th><th>Benar</th><th>Salah</th><th>Esai</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+      const listHasil = this.data.hasil || [];
+      const rows = listHasil.map(h => `<tr>
+        <td>${h.Waktu_Submit || "-"}</td>
+        <td>${h.Nama_Siswa || "-"}</td>
+        <td>${h.Kelas || "-"} ${h.Jurusan || ""}</td>
+        <td>${h.Nama_Mapel || "-"}</td>
+        <td>${h.Benar_PG ?? 0}</td>
+        <td>${h.Salah_PG ?? 0}</td>
+        <td>${h.Status_Esai || "-"}</td>
+        <td class="no-print" style="white-space:nowrap">
+          <button type="button" class="btn btn-primary btn-sm" onclick="DashboardUI.printHasilSiswa('${h.ID}')">Print</button>
+          <button type="button" class="btn btn-danger btn-sm" onclick="DashboardUI.del('Hasil','${h.ID}')">Hapus</button>
+        </td>
+      </tr>`).join("");
+
+      main.innerHTML = `<div class="card">
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
+          <h3 style="margin:0">Hasil Ujian & Cetak Per Siswa</h3>
+          <div class="no-print" style="display:flex;gap:6px">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="DashboardUI.reloadData().then(()=>DashboardUI.openMenu('hasil'))">Refresh</button>
+            <button type="button" class="btn btn-primary btn-sm" onclick="window.print()">Cetak Rekap Semua</button>
+          </div>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Waktu</th>
+              <th>Siswa</th>
+              <th>Kelas</th>
+              <th>Mapel</th>
+              <th>Benar</th>
+              <th>Salah</th>
+              <th>Esai</th>
+              <th class="no-print">Aksi</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows || `<tr><td colspan="8">Belum ada data hasil ujian.</td></tr>`}
+          </tbody>
+        </table>
+      </div>`;
+    } else if (id === "siswa") {
+      const list = this.data.siswa || [];
+      const kjList = this.data.kelasJurusan || [];
+      const editing = this.editingId ? list.find(r => String(r.ID) === String(this.editingId)) : null;
+
+      const kelasSet = new Set(kjList.map(x => String(x.Kelas || "").trim()).filter(Boolean));
+      const jurusanSet = new Set(kjList.map(x => String(x.Jurusan || "").trim()).filter(Boolean));
+      if (editing && editing.Kelas) kelasSet.add(String(editing.Kelas).trim());
+      if (editing && editing.Jurusan) jurusanSet.add(String(editing.Jurusan).trim());
+
+      const kelasOptions = Array.from(kelasSet).map(k =>
+        `<option value="${k}" ${editing && String(editing.Kelas || "").trim() === k ? "selected" : ""}>${k}</option>`
+      ).join("");
+
+      const jurusanOptions = Array.from(jurusanSet).map(j =>
+        `<option value="${j}" ${editing && String(editing.Jurusan || "").trim() === j ? "selected" : ""}>${j}</option>`
+      ).join("");
+
+      const kelasFieldHtml = kelasOptions
+        ? `<select id="f-Kelas" style="margin-right:6px;margin-bottom:6px">${kelasOptions}</select>`
+        : `<select id="f-Kelas" style="margin-right:6px;margin-bottom:6px"><option value="">-- Isi Menu Kelas & Jurusan Dulu --</option></select>`;
+
+      const jurusanFieldHtml = jurusanOptions
+        ? `<select id="f-Jurusan" style="margin-right:6px;margin-bottom:6px">${jurusanOptions}</select>`
+        : `<select id="f-Jurusan" style="margin-right:6px;margin-bottom:6px"><option value="">-- Isi Menu Kelas & Jurusan Dulu --</option></select>`;
+
+      const fields = ["NIS", "Nama", "Kelas", "Jurusan", "Username", "Password"];
+      const inputsHtml = `
+        <input id="f-NIS" placeholder="NIS" value="${editing ? (editing.NIS || "") : ""}" style="margin-right:6px;margin-bottom:6px" />
+        <input id="f-Nama" placeholder="Nama" value="${editing ? (editing.Nama || "") : ""}" style="margin-right:6px;margin-bottom:6px" />
+        ${kelasFieldHtml}
+        ${jurusanFieldHtml}
+        <input id="f-Username" placeholder="Username" value="${editing ? (editing.Username || "") : ""}" style="margin-right:6px;margin-bottom:6px" />
+        <input id="f-Password" placeholder="Password" value="${editing ? (editing.Password || "") : ""}" style="margin-right:6px;margin-bottom:6px" />
+      `;
+
+      const rows = list.map(r => `<tr>
+        ${fields.map(f => `<td>${r[f] || ""}</td>`).join("")}
+        <td>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="DashboardUI.startEditCrud('${r.ID}')">Edit</button>
+          <button type="button" class="btn btn-danger btn-sm" onclick="DashboardUI.del('Siswa','${r.ID}')">Hapus</button>
+        </td>
+      </tr>`).join("");
+
+      main.innerHTML = `<div class="card"><h3>${editing ? "Edit Siswa" : "Data Siswa"}</h3>
+        ${inputsHtml}
+        <div>
+          <button type="button" class="btn btn-primary" onclick="DashboardUI.saveCrud('Siswa')">${editing ? "Simpan Perubahan" : "Simpan"}</button>
+          ${editing ? `<button type="button" class="btn btn-secondary" onclick="DashboardUI.cancelEdit()">Batal Edit</button>` : ""}
+        </div>
+        <table><thead><tr>${fields.map(f => `<th>${f}</th>`).join("")}<th>Aksi</th></tr></thead><tbody>${rows}</tbody></table></div>`;
     } else {
       const map = {
         kj: { sheet: "KelasJurusan", key: "kelasJurusan", fields: ["Kelas", "Jurusan"] },
-        guru: { sheet: "Guru", key: "guru", fields: ["NIP", "Nama", "Username", "Password"] },
-        siswa: { sheet: "Siswa", key: "siswa", fields: ["NIS", "Nama", "Kelas", "Jurusan", "Username", "Password"] }
+        guru: { sheet: "Guru", key: "guru", fields: ["NIP", "Nama", "Username", "Password"] }
       }[id];
 
       const list = this.data[map.key] || [];
@@ -873,8 +1205,13 @@ const DashboardUI = {
     const record = {};
     if (this.editingId) record.ID = this.editingId;
     fields.forEach(f => {
-      record[f] = document.getElementById("f-" + f).value.trim();
+      const el = document.getElementById("f-" + f);
+      record[f] = el ? String(el.value || "").trim() : "";
     });
+    if (sheetName === "Siswa" && (!record.Kelas || !record.Jurusan)) {
+      alert("Pilih Kelas dan Jurusan terlebih dahulu (pastikan sudah diisi di menu Kelas & Jurusan).");
+      return;
+    }
     await ApiClient.call("saveRecord", { sheetName, record });
     this.editingId = null;
     await this.reloadData();
@@ -911,7 +1248,7 @@ const DashboardUI = {
       }
     });
     alert("Akun admin diperbarui. Silakan login ulang.");
-    location.reload();
+    this.logout();
   },
 
   async addMapel() {
