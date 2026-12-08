@@ -43,3 +43,39 @@ th { background:#f8fafc; }
 .cards-grid { display:grid; grid-template-columns:repeat(2,1fr); gap:1rem; margin-top:1rem; }
 .id-card { border:1.5px solid #334155; border-radius:8px; padding:.9rem; page-break-inside:avoid; }
 @media print { .dash-topbar, .dash-nav, .no-print { display:none!important; } .dash-wrap { display:block; } }
+
+.soal-compact input,
+.soal-compact select,
+.soal-compact textarea {
+  padding: 6px 8px;
+  font-size: 0.9rem;
+  margin-top: 0 !important;
+}
+
+.soal-compact table th,
+.soal-compact table td {
+  padding: 6px 8px;
+}
+
+#q-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(38px, 1fr));
+  gap: 6px;
+  margin-top: 12px;
+}
+
+@media (max-width: 768px) {
+  #view-exam {
+    display: flex;
+    flex-direction: column;
+  }
+
+  #q-grid {
+    order: 99;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 6px;
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid #cbd5e1;
+  }
+}

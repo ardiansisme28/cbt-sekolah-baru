@@ -27,6 +27,8 @@ const AuthUI = {
 
   resetLoginForm(targetRole) {
     this.busy = false;
+    ExamEngine.cleanupSession();
+
     if (document.fullscreenElement && document.exitFullscreen) {
       document.exitFullscreen().catch(() => {});
     }
@@ -69,10 +71,10 @@ const AuthUI = {
     setTimeout(() => {
       const u = document.getElementById("login-user");
       if (u && !u.disabled && !u.readOnly) {
-        window.focus();
+        if (typeof window.focus === "function") window.focus();
         u.focus();
       }
-    }, 80);
+    }, 100);
   },
 
   bindEvents() {
@@ -211,7 +213,13 @@ const ExamEngine = {
   endMs: 0,
   tTimer: null,
   tSave: null,
+  tCd: null,
   done: false,
+  submitting: false,
+  antiCheatBound: false,
+  _onVisibilityChange: null,
+  _onWindowBlur: null,
+  _onFullscreenChange: null,
 
   clearTimers() {
     if (this.tTimer) {
@@ -222,6 +230,38 @@ const ExamEngine = {
       clearInterval(this.tSave);
       this.tSave = null;
     }
+    if (this.tCd) {
+      clearInterval(this.tCd);
+      this.tCd = null;
+    }
+  },
+
+  unbindAntiCheat() {
+    if (this._onVisibilityChange) {
+      document.removeEventListener("visibilitychange", this._onVisibilityChange);
+      this._onVisibilityChange = null;
+    }
+    if (this._onWindowBlur) {
+      window.removeEventListener("blur", this._onWindowBlur);
+      this._onWindowBlur = null;
+    }
+    if (this._onFullscreenChange) {
+      document.removeEventListener("fullscreenchange", this._onFullscreenChange);
+      this._onFullscreenChange = null;
+    }
+    this.antiCheatBound = false;
+  },
+
+  cleanupSession() {
+    this.clearTimers();
+    this.unbindAntiCheat();
+    this.payload = null;
+    this.questions = [];
+    this.idx = 0;
+    this.answers = {};
+    this.delta = {};
+    this.done = true;
+    this.submitting = false;
   },
 
   shuffle(arr) {
@@ -236,11 +276,12 @@ const ExamEngine = {
   },
 
   start(p) {
-    this.clearTimers();
+    this.cleanupSession();
     this.payload = p;
-    this.answers = (p.session && p.session.saved_answers) ? p.session.saved_answers : {};
+    this.answers = (p.session && p.session.saved_answers) ? Object.assign({}, p.session.saved_answers) : {};
     this.delta = {};
     this.done = false;
+    this.submitting = false;
 
     const pg = this.shuffle((p.soal || []).filter(q => String(q.Tipe || "").toUpperCase() === "PG"));
     const esai = this.shuffle((p.soal || []).filter(q => String(q.Tipe || "").toUpperCase() !== "PG"));
@@ -251,18 +292,46 @@ const ExamEngine = {
 
     const vLogin = document.getElementById("view-login");
     const vExam = document.getElementById("view-exam");
+    const vRes = document.getElementById("view-result");
     if (vLogin) vLogin.classList.add("hidden");
-    if (vExam) vExam.classList.remove("hidden");
+    if (vRes) vRes.classList.add("hidden");
+    if (vExam) {
+      vExam.classList.remove("hidden");
+      vExam.style.display = "";
+    }
 
     const mapelEl = document.getElementById("exam-mapel");
     const siswaEl = document.getElementById("exam-siswa");
     if (mapelEl) mapelEl.textContent = p.mapel.Nama_Mapel;
     if (siswaEl) siswaEl.textContent = `(${p.siswa.Nama} - ${p.siswa.Kelas} ${p.siswa.Jurusan})`;
 
+    this.placeGridAfterNav();
     this.enterFullscreen();
     this.bindAntiCheat();
     this.renderQ(0);
     this.startLoops();
+  },
+
+  placeGridAfterNav() {
+    const grid = document.getElementById("q-grid");
+    const viewExam = document.getElementById("view-exam");
+    if (!grid || !viewExam) return;
+
+    const btnNext = document.getElementById("btn-next");
+    const btnFinish = document.getElementById("btn-finish");
+    const btnPrev = document.getElementById("btn-prev");
+    const anchorBtn = (btnFinish && !btnFinish.classList.contains("hidden"))
+      ? btnFinish
+      : (btnNext || btnPrev);
+
+    if (anchorBtn && anchorBtn.parentElement) {
+      const navContainer = anchorBtn.closest(".exam-nav, .nav-buttons, .question-nav, .q-nav") || anchorBtn.parentElement;
+      if (navContainer.parentElement) {
+        navContainer.insertAdjacentElement("afterend", grid);
+        return;
+      }
+    }
+    viewExam.appendChild(grid);
   },
 
   enterFullscreen() {
@@ -278,16 +347,26 @@ const ExamEngine = {
   },
 
   bindAntiCheat() {
+    this.unbindAntiCheat();
+    this.antiCheatBound = true;
+
     const reportViolation = async (reason) => {
-      if (this.done) return;
+      if (this.done || this.submitting || !this.payload || !this.payload.session) return;
       const deltaCopy = Object.assign({}, this.delta);
       this.delta = {};
 
-      const res = await ApiClient.call("syncExamState", {
-        session_id: this.payload.session.session_id,
-        answers_delta: deltaCopy,
-        add_violation: true
-      }, { silent: true });
+      let res = null;
+      try {
+        res = await ApiClient.call("syncExamState", {
+          session_id: this.payload.session.session_id,
+          answers_delta: deltaCopy,
+          add_violation: true
+        }, { silent: true });
+      } catch (e) {
+        return;
+      }
+
+      if (this.done || this.submitting) return;
 
       if (res && res.server_now) {
         this.offsetMs = new Date(res.server_now).getTime() - Date.now();
@@ -296,6 +375,7 @@ const ExamEngine = {
       if (res && (res.is_locked || res.status === "locked")) {
         this.done = true;
         this.clearTimers();
+        this.unbindAntiCheat();
         const vm = document.getElementById("violation-modal");
         const lm = document.getElementById("locked-modal");
         if (vm) vm.classList.add("hidden");
@@ -319,22 +399,31 @@ const ExamEngine = {
       }
     };
 
-    document.addEventListener("visibilitychange", () => {
-      if (document.hidden && !this.done) reportViolation("Terdeteksi berpindah tab atau meminimalkan layar.");
-    });
-    window.addEventListener("blur", () => {
-      if (!this.done) reportViolation("Terdeteksi jendela ujian kehilangan fokus.");
-    });
-    document.addEventListener("fullscreenchange", () => {
-      if (!document.fullscreenElement && !this.done) {
+    this._onVisibilityChange = () => {
+      if (document.hidden && !this.done && !this.submitting) {
+        reportViolation("Terdeteksi berpindah tab atau meminimalkan layar.");
+      }
+    };
+    this._onWindowBlur = () => {
+      if (!this.done && !this.submitting) {
+        reportViolation("Terdeteksi jendela ujian kehilangan fokus.");
+      }
+    };
+    this._onFullscreenChange = () => {
+      if (!document.fullscreenElement && !this.done && !this.submitting) {
         reportViolation("Terdeteksi keluar dari mode layar penuh.");
       }
-    });
+    };
+
+    document.addEventListener("visibilitychange", this._onVisibilityChange);
+    window.addEventListener("blur", this._onWindowBlur);
+    document.addEventListener("fullscreenchange", this._onFullscreenChange);
   },
 
   startLoops() {
     this.clearTimers();
     this.tTimer = setInterval(() => {
+      if (this.done || this.submitting) return;
       const syncedNow = Date.now() + this.offsetMs;
       const rem = Math.max(0, Math.floor((this.endMs - syncedNow) / 1000));
       const h = String(Math.floor(rem / 3600)).padStart(2, "0");
@@ -342,7 +431,7 @@ const ExamEngine = {
       const s = String(rem % 60).padStart(2, "0");
       const timerEl = document.getElementById("exam-timer");
       if (timerEl) timerEl.textContent = `${h}:${m}:${s}`;
-      if (rem <= 0 && !this.done) {
+      if (rem <= 0 && !this.done && !this.submitting) {
         this.submitNow(true);
       }
     }, 1000);
@@ -352,15 +441,22 @@ const ExamEngine = {
       : 10000;
 
     this.tSave = setInterval(async () => {
-      if (this.done || Object.keys(this.delta).length === 0) return;
+      if (this.done || this.submitting || Object.keys(this.delta).length === 0) return;
       const deltaCopy = Object.assign({}, this.delta);
       this.delta = {};
 
-      const res = await ApiClient.call("syncExamState", {
-        session_id: this.payload.session.session_id,
-        answers_delta: deltaCopy,
-        add_violation: false
-      }, { silent: true });
+      let res = null;
+      try {
+        res = await ApiClient.call("syncExamState", {
+          session_id: this.payload.session.session_id,
+          answers_delta: deltaCopy,
+          add_violation: false
+        }, { silent: true });
+      } catch (e) {
+        return;
+      }
+
+      if (this.done || this.submitting) return;
 
       if (res && res.server_now) {
         this.offsetMs = new Date(res.server_now).getTime() - Date.now();
@@ -368,6 +464,7 @@ const ExamEngine = {
       if (res && res.is_locked) {
         this.done = true;
         this.clearTimers();
+        this.unbindAntiCheat();
         const lm = document.getElementById("locked-modal");
         if (lm) {
           lm.classList.remove("hidden");
@@ -430,6 +527,7 @@ const ExamEngine = {
     const last = i === this.questions.length - 1;
     if (btnNext) btnNext.classList.toggle("hidden", last);
     if (btnFinish) btnFinish.classList.toggle("hidden", !last);
+    this.placeGridAfterNav();
     this.renderGrid();
   },
 
@@ -464,25 +562,39 @@ const ExamEngine = {
   },
 
   confirmSubmit() {
+    if (this.done || this.submitting) return;
     if (confirm("Kumpulkan jawaban ujian sekarang?")) {
       this.submitNow(false);
     }
   },
 
   async submitNow(auto) {
-    if (this.done) return;
-    this.done = true;
+    if (this.done || this.submitting) return;
+    this.submitting = true;
     this.clearTimers();
+    this.unbindAntiCheat();
 
     const finalAnswers = Object.assign({}, this.answers, this.delta);
     this.delta = {};
 
-    const res = await ApiClient.call("submitExam", {
-      session_id: this.payload.session.session_id,
-      username: this.payload.siswa.Username,
-      kode_mapel: this.payload.mapel.Kode_Mapel,
-      answers: finalAnswers
-    }, { loadingText: auto ? "Waktu habis! Mengirim..." : "Mengumpulkan..." });
+    let res = null;
+    try {
+      res = await ApiClient.call("submitExam", {
+        session_id: this.payload.session.session_id,
+        username: this.payload.siswa.Username,
+        kode_mapel: this.payload.mapel.Kode_Mapel,
+        answers: finalAnswers
+      }, { loadingText: auto ? "Waktu habis! Mengirim..." : "Mengumpulkan..." });
+    } catch (err) {
+      alert("Gagal mengirim jawaban: " + err.message);
+      this.submitting = false;
+      this.bindAntiCheat();
+      this.startLoops();
+      return;
+    }
+
+    this.done = true;
+    this.submitting = false;
 
     if (document.fullscreenElement && document.exitFullscreen) {
       document.exitFullscreen().catch(() => {});
@@ -490,7 +602,10 @@ const ExamEngine = {
     const vExam = document.getElementById("view-exam");
     const vRes = document.getElementById("view-result");
     if (vExam) vExam.classList.add("hidden");
-    if (vRes) vRes.classList.remove("hidden");
+    if (vRes) {
+      vRes.classList.remove("hidden");
+      vRes.style.display = "";
+    }
 
     const s = (res && res.summary) ? res.summary : {};
     const setTxt = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
@@ -500,13 +615,13 @@ const ExamEngine = {
     setTxt("res-salah", String(s.Salah_PG ?? 0));
     setTxt("res-esai", s.Status_Esai || "-");
 
-    let cd = 60;
+    let cd = 5;
     setTxt("res-cd", String(cd));
-    const cdTimer = setInterval(() => {
+    this.tCd = setInterval(() => {
       cd--;
       setTxt("res-cd", String(cd));
       if (cd <= 0) {
-        clearInterval(cdTimer);
+        this.clearTimers();
         AuthUI.resetLoginForm("SISWA");
       }
     }, 1000);
@@ -568,7 +683,7 @@ const DashboardUI = {
   },
 
   logout() {
-    ExamEngine.clearTimers();
+    ExamEngine.cleanupSession();
     this.role = "";
     this.user = null;
     this.editingId = null;
