@@ -1,6 +1,6 @@
 {
   "name": "ujian-online-cbt",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Aplikasi Ujian Online CBT (Web, Windows EXE, Android APK)",
   "author": "Admin CBT Sekolah",
   "main": "electron-main.js",

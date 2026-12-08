@@ -8,6 +8,53 @@ const AuthUI = {
   config: {},
   busy: false,
 
+  setExamVisibility(visible) {
+    const vExam = document.getElementById("view-exam");
+    const grid = document.getElementById("q-grid");
+    const nomorPanel = grid ? grid.closest(".card, .nomor-soal-card, .q-grid-card, aside, .sidebar") : null;
+    const timerEl = document.getElementById("exam-timer");
+    const timerBox = timerEl ? timerEl.closest(".timer-box, .exam-timer-wrap") : null;
+
+    if (!visible) {
+      if (vExam) {
+        vExam.classList.add("hidden");
+        vExam.style.display = "none";
+      }
+      if (nomorPanel) {
+        nomorPanel.classList.add("hidden");
+        nomorPanel.style.display = "none";
+      }
+      if (grid) {
+        grid.classList.add("hidden");
+        grid.style.display = "none";
+      }
+      if (timerBox) {
+        timerBox.classList.add("hidden");
+        timerBox.style.display = "none";
+      }
+      if (timerEl) {
+        timerEl.textContent = "00:00:00";
+      }
+    } else {
+      if (vExam) {
+        vExam.classList.remove("hidden");
+        vExam.style.display = "";
+      }
+      if (nomorPanel) {
+        nomorPanel.classList.remove("hidden");
+        nomorPanel.style.display = "";
+      }
+      if (grid) {
+        grid.classList.remove("hidden");
+        grid.style.display = "";
+      }
+      if (timerBox) {
+        timerBox.classList.remove("hidden");
+        timerBox.style.display = "";
+      }
+    }
+  },
+
   async init() {
     this.bindEvents();
     this.resetLoginForm("SISWA");
@@ -32,6 +79,7 @@ const AuthUI = {
   resetLoginForm(targetRole) {
     this.busy = false;
     ExamEngine.cleanupSession();
+    this.setExamVisibility(false);
 
     if (document.fullscreenElement && document.exitFullscreen) {
       document.exitFullscreen().catch(() => {});
@@ -45,13 +93,17 @@ const AuthUI = {
       }
     });
 
-    const vExam = document.getElementById("view-exam");
     const vRes = document.getElementById("view-result");
     const vDash = document.getElementById("view-dashboard");
     const vLogin = document.getElementById("view-login");
-    if (vExam) vExam.classList.add("hidden");
-    if (vRes) vRes.classList.add("hidden");
-    if (vDash) vDash.classList.add("hidden");
+    if (vRes) {
+      vRes.classList.add("hidden");
+      vRes.style.display = "none";
+    }
+    if (vDash) {
+      vDash.classList.add("hidden");
+      vDash.style.display = "none";
+    }
     if (vLogin) {
       vLogin.classList.remove("hidden");
       vLogin.style.display = "";
@@ -108,6 +160,7 @@ const AuthUI = {
   switchRole(r) {
     const normalized = String(r || "SISWA").trim().toUpperCase();
     this.role = ["SISWA", "GURU", "ADMIN"].includes(normalized) ? normalized : "SISWA";
+    this.setExamVisibility(false);
 
     document.querySelectorAll(".tab-btn").forEach(btn => {
       const isMatch = String(btn.dataset.role || "").toUpperCase() === this.role;
@@ -209,7 +262,7 @@ const ExamEngine = {
   endMs: 0,
   tTimer: null,
   tSave: null,
-  done: false,
+  done: true,
   submitting: false,
   antiCheatBound: false,
   resizeBound: false,
@@ -217,6 +270,12 @@ const ExamEngine = {
   _onWindowBlur: null,
   _onFullscreenChange: null,
   _onResize: null,
+
+  isExamActive() {
+    const vExam = document.getElementById("view-exam");
+    const isHiddenView = !vExam || vExam.classList.contains("hidden") || vExam.style.display === "none";
+    return !this.done && !this.submitting && Boolean(this.payload) && !isHiddenView;
+  },
 
   parseTimeMs(val) {
     if (val === null || val === undefined || val === "") return NaN;
@@ -332,14 +391,21 @@ const ExamEngine = {
     }
 
     const vLogin = document.getElementById("view-login");
-    const vExam = document.getElementById("view-exam");
     const vRes = document.getElementById("view-result");
-    if (vLogin) vLogin.classList.add("hidden");
-    if (vRes) vRes.classList.add("hidden");
-    if (vExam) {
-      vExam.classList.remove("hidden");
-      vExam.style.display = "";
+    const vDash = document.getElementById("view-dashboard");
+    if (vLogin) {
+      vLogin.classList.add("hidden");
+      vLogin.style.display = "none";
     }
+    if (vRes) {
+      vRes.classList.add("hidden");
+      vRes.style.display = "none";
+    }
+    if (vDash) {
+      vDash.classList.add("hidden");
+      vDash.style.display = "none";
+    }
+    AuthUI.setExamVisibility(true);
 
     const mapelEl = document.getElementById("exam-mapel");
     const siswaEl = document.getElementById("exam-siswa");
@@ -355,7 +421,7 @@ const ExamEngine = {
 
     if (!this.resizeBound) {
       this._onResize = () => {
-        if (!this.done) this.placeGridAfterNav();
+        if (this.isExamActive()) this.placeGridAfterNav();
       };
       window.addEventListener("resize", this._onResize);
       this.resizeBound = true;
@@ -369,6 +435,11 @@ const ExamEngine = {
   },
 
   placeGridAfterNav() {
+    if (!this.isExamActive()) {
+      AuthUI.setExamVisibility(false);
+      return;
+    }
+
     const grid = document.getElementById("q-grid");
     if (!grid) return;
 
@@ -398,6 +469,7 @@ const ExamEngine = {
   },
 
   enterFullscreen() {
+    if (!this.isExamActive()) return;
     if (document.documentElement.requestFullscreen) {
       document.documentElement.requestFullscreen().catch(() => {});
     }
@@ -414,7 +486,7 @@ const ExamEngine = {
     this.antiCheatBound = true;
 
     const reportViolation = async (reason) => {
-      if (this.done || this.submitting || !this.payload || !this.payload.session) return;
+      if (!this.isExamActive() || !this.payload || !this.payload.session) return;
       const deltaCopy = Object.assign({}, this.delta);
       this.delta = {};
 
@@ -429,7 +501,7 @@ const ExamEngine = {
         return;
       }
 
-      if (this.done || this.submitting) return;
+      if (!this.isExamActive()) return;
 
       if (res && res.server_now) {
         const srvMs = this.parseTimeMs(res.server_now);
@@ -464,17 +536,17 @@ const ExamEngine = {
     };
 
     this._onVisibilityChange = () => {
-      if (document.hidden && !this.done && !this.submitting) {
+      if (document.hidden && this.isExamActive()) {
         reportViolation("Terdeteksi berpindah tab atau meminimalkan layar.");
       }
     };
     this._onWindowBlur = () => {
-      if (!this.done && !this.submitting) {
+      if (this.isExamActive()) {
         reportViolation("Terdeteksi jendela ujian kehilangan fokus.");
       }
     };
     this._onFullscreenChange = () => {
-      if (!document.fullscreenElement && !this.done && !this.submitting) {
+      if (!document.fullscreenElement && this.isExamActive()) {
         reportViolation("Terdeteksi keluar dari mode layar penuh.");
       }
     };
@@ -487,13 +559,13 @@ const ExamEngine = {
   startLoops() {
     this.clearTimers();
     this.tTimer = setInterval(() => {
-      if (this.done || this.submitting) return;
+      if (!this.isExamActive()) return;
       const syncedNow = Date.now() + this.offsetMs;
       const diffSec = Math.floor((this.endMs - syncedNow) / 1000);
       const rem = Math.max(0, Number.isFinite(diffSec) ? diffSec : 0);
       const timerEl = document.getElementById("exam-timer");
       if (timerEl) timerEl.textContent = this.formatRemainingSeconds(rem);
-      if (Number.isFinite(diffSec) && diffSec <= 0 && !this.done && !this.submitting) {
+      if (Number.isFinite(diffSec) && diffSec <= 0 && this.isExamActive()) {
         this.submitNow(true);
       }
     }, 1000);
@@ -503,7 +575,7 @@ const ExamEngine = {
       : 10000;
 
     this.tSave = setInterval(async () => {
-      if (this.done || this.submitting || Object.keys(this.delta).length === 0) return;
+      if (!this.isExamActive() || Object.keys(this.delta).length === 0) return;
       const deltaCopy = Object.assign({}, this.delta);
       this.delta = {};
 
@@ -518,7 +590,7 @@ const ExamEngine = {
         return;
       }
 
-      if (this.done || this.submitting) return;
+      if (!this.isExamActive()) return;
 
       if (res && res.server_now) {
         const srvMs = this.parseTimeMs(res.server_now);
@@ -538,6 +610,7 @@ const ExamEngine = {
   },
 
   renderQ(i) {
+    if (!this.isExamActive()) return;
     this.idx = i;
     const q = this.questions[i];
     if (!q) return;
@@ -602,6 +675,7 @@ const ExamEngine = {
   },
 
   renderGrid() {
+    if (!this.isExamActive()) return;
     const g = document.getElementById("q-grid");
     if (!g) return;
     g.innerHTML = "";
@@ -696,11 +770,14 @@ const DashboardUI = {
     this.user = user || { Nama: "Pengguna", Username: "" };
     this.editingId = null;
 
+    AuthUI.setExamVisibility(false);
+
     const vLogin = document.getElementById("view-login");
-    const vExam = document.getElementById("view-exam");
     const vDash = document.getElementById("view-dashboard");
-    if (vLogin) vLogin.classList.add("hidden");
-    if (vExam) vExam.classList.add("hidden");
+    if (vLogin) {
+      vLogin.classList.add("hidden");
+      vLogin.style.display = "none";
+    }
     if (vDash) {
       vDash.classList.remove("hidden");
       vDash.style.display = "";

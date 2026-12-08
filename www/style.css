@@ -26,6 +26,13 @@ body {
   display: none !important;
 }
 
+#view-login.hidden ~ #view-exam,
+#view-login:not(.hidden) ~ #view-exam,
+#view-login:not(.hidden) #q-grid,
+#view-login:not(.hidden) #exam-timer {
+  display: none !important;
+}
+
 .container {
   max-width: 1120px;
   margin: 0 auto;
@@ -365,34 +372,34 @@ th {
     padding: 10px !important;
   }
 
-  #view-exam,
-  #view-exam .exam-layout,
-  #view-exam .grid-2,
-  #view-exam .row {
+  #view-exam:not(.hidden),
+  #view-exam:not(.hidden) .exam-layout,
+  #view-exam:not(.hidden) .grid-2,
+  #view-exam:not(.hidden) .row {
     display: flex !important;
     flex-direction: column !important;
     gap: 12px !important;
     width: 100% !important;
   }
 
-  .exam-layout {
+  #view-exam:not(.hidden) .exam-layout {
     grid-template-columns: 1fr !important;
   }
 
-  #view-exam .card,
-  #view-exam .soal-card,
-  #view-exam .question-box,
-  #view-exam .q-box,
-  #view-exam .nomor-soal-card,
-  #view-exam .q-grid-card,
-  #view-exam aside,
-  #view-exam .sidebar {
+  #view-exam:not(.hidden) .card:not(.hidden),
+  #view-exam:not(.hidden) .soal-card:not(.hidden),
+  #view-exam:not(.hidden) .question-box:not(.hidden),
+  #view-exam:not(.hidden) .q-box:not(.hidden),
+  #view-exam:not(.hidden) .nomor-soal-card:not(.hidden),
+  #view-exam:not(.hidden) .q-grid-card:not(.hidden),
+  #view-exam:not(.hidden) aside:not(.hidden),
+  #view-exam:not(.hidden) .sidebar:not(.hidden) {
     width: 100% !important;
     max-width: 100% !important;
     flex: 0 0 auto !important;
   }
 
-  #q-grid {
+  #view-exam:not(.hidden) #q-grid:not(.hidden) {
     display: grid !important;
     grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
     gap: 8px !important;
@@ -401,7 +408,7 @@ th {
 }
 
 @media (max-width: 480px) {
-  #q-grid {
+  #view-exam:not(.hidden) #q-grid:not(.hidden) {
     grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
     gap: 6px !important;
   }
